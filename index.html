@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>Prototipo 1-DOF · Web App 3D ↔ Arduino Uno R3</title>
+<style>
+  :root {
+    --bg: #12161c;
+    --panel: #1b2129;
+    --panel-2: #232b35;
+    --border: #333d49;
+    --text: #e6ebf2;
+    --text-dim: #9aa7b5;
+    --accent: #4a9eff;
+    --accent-2: #ffb020;
+    --ok: #35c46f;
+    --err: #ff5c5c;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  header .sub { font-size: 12px; color: var(--text-dim); }
+  main { flex: 1; display: flex; min-height: 0; }
+
+  #viewport { flex: 1; position: relative; min-width: 0; }
+  #scene-canvas { display: block; width: 100%; height: 100%; outline: none; }
+  .overlay { position: absolute; pointer-events: none; }
+  #hud-angle {
+    left: 14px; bottom: 12px;
+    font-size: 30px; font-weight: 600; color: #fff;
+    text-shadow: 0 1px 4px rgba(0,0,0,.65);
+    font-variant-numeric: tabular-nums;
+  }
+  #camera-hint {
+    right: 14px; bottom: 12px;
+    font-size: 11px; color: var(--text-dim);
+  }
+  #fatal {
+    left: 14px; top: 12px; right: 14px;
+    background: #3a2020; border: 1px solid var(--err); color: #ffd9d9;
+    padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.5;
+  }
+
+  aside {
+    width: 330px; flex-shrink: 0;
+    border-left: 1px solid var(--border);
+    background: var(--panel);
+    overflow-y: auto;
+  }
+  section { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  section h2 {
+    margin: 0 0 10px;
+    font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--text-dim); font-weight: 600;
+  }
+  label { display: block; font-size: 12px; color: var(--text-dim); margin: 8px 0 4px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=number] {
+    width: 100%;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 6px; padding: 7px 9px; font-size: 14px;
+  }
+  .btn {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 8px 12px; font-size: 13px; cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--text-dim); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #08121f; font-weight: 600; }
+  .btn.accent  { background: var(--accent-2); border-color: var(--accent-2); color: #221503; font-weight: 600; }
+  .btn.danger  { background: transparent; border-color: var(--err); color: var(--err); }
+  .row { display: flex; gap: 8px; margin: 6px 0; }
+  .row .btn { flex: 1; }
+
+  .angle-row { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
+  .angle-row label { margin: 0; }
+  output#angle-value { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 16px; color: var(--accent-2); }
+
+  .status-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #6b7280; flex-shrink: 0; }
+  .dot.on  { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .dot.err { background: var(--err); }
+  .msg { font-size: 12px; border-radius: 6px; padding: 8px 10px; margin: 8px 0 0; line-height: 1.45; }
+  .msg.warn { background: #33270f; border: 1px solid #6b5317; color: #ffd98a; }
+  .msg.info { background: #10202f; border: 1px solid #2a4a66; color: #a8d4f5; }
+  .dim { color: var(--text-dim); font-size: 12px; margin: 8px 0 0; }
+
+  #waypoint-list {
+    list-style: none; margin: 8px 0 0; padding: 0;
+    display: flex; flex-direction: column; gap: 6px;
+    max-height: 180px; overflow-y: auto;
+  }
+  #waypoint-list li {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 8px; font-size: 13px;
+  }
+  #waypoint-list li span { font-variant-numeric: tabular-nums; }
+  .wp-del {
+    background: transparent; border: none; color: var(--err);
+    font-size: 15px; line-height: 1; cursor: pointer; padding: 2px 6px; border-radius: 4px;
+  }
+  .wp-del:hover:not(:disabled) { background: #3a2020; }
+  #play-progress { font-size: 12px; color: var(--accent-2); margin-top: 6px; display: block; min-height: 16px; }
+
+  #log { margin: 0; font-size: 12px; color: var(--text-dim); display: flex; flex-direction: column; gap: 3px; }
+  #log div:first-child { color: var(--text); }
+
+  .hidden { display: none !important; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  @media (max-width: 760px) {
+    main { flex-direction: column; }
+    #viewport { min-height: 46vh; }
+    aside { width: 100%; border-left: none; border-top: 1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Prototipo 1-DOF · Web App 3D ↔ Arduino Uno R3</h1>
+  <span class="sub">Web Serial API · 115200 baud · protocollo ASCII “nnn.n\n” (0°–180°)</span>
+</header>
+
+<main>
+  <div id="viewport">
+    <canvas id="scene-canvas"></canvas>
+    <div id="hud-angle" class="overlay">0.0°</div>
+    <div id="camera-hint" class="overlay">Trascina: orbita · Rotella: zoom · Tasto destro / due dita: pan</div>
+    <div id="fatal" class="overlay hidden"></div>
+  </div>
+
+  <aside>
+    <section>
+      <h2>Arduino (USB / Web Serial)</h2>
+      <div class="status-row">
+        <span id="serial-dot" class="dot"></span>
+        <span id="serial-status-text">Non connesso</span>
+      </div>
+      <button id="serial-toggle" class="btn primary" type="button">Connetti Arduino</button>
+      <p id="serial-warning" class="msg warn hidden"></p>
+      <p id="mode-badge" class="msg hidden" role="status"></p>
+    </section>
+
+    <section>
+      <h2>Controllo angolo</h2>
+      <div class="angle-row">
+        <label for="angle-slider">Angolo giunto</label>
+        <output id="angle-value" for="angle-slider">0.0°</output>
+      </div>
+      <input type="range" id="angle-slider" min="0" max="180" step="0.1" value="0" aria-label="Angolo del giunto, da 0 a 180 gradi">
+      <label for="angle-input">Inserimento preciso (gradi)</label>
+      <input type="number" id="angle-input" min="0" max="180" step="0.1" value="0" inputmode="decimal" aria-label="Angolo in gradi da 0 a 180">
+    </section>
+
+    <section>
+      <h2>Waypoint e riproduzione</h2>
+      <div class="row">
+        <button id="add-waypoint" class="btn" type="button">Aggiungi Waypoint</button>
+        <button id="clear-waypoints" class="btn danger" type="button">Reset elenco</button>
+      </div>
+      <label for="segment-duration">Durata transizione (s)</label>
+      <input type="number" id="segment-duration" min="0.1" max="30" step="0.1" value="1" aria-label="Durata della transizione tra waypoint, in secondi">
+      <div class="row">
+        <button id="play-stop" class="btn accent" type="button" disabled>Play</button>
+      </div>
+      <span id="play-progress" aria-live="polite"></span>
+      <ul id="waypoint-list"></ul>
+      <p id="waypoint-empty" class="dim">Nessun waypoint registrato.</p>
+    </section>
+
+    <section>
+      <h2>Registro eventi</h2>
+      <div id="log" aria-live="polite"></div>
+    </section>
+  </aside>
+</main>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// =============================================================================
+// Costanti
+// =============================================================================
+const ANGLE_MIN = 0;
+const ANGLE_MAX = 180;
+const SEND_INTERVAL_MS = 40; // throttling invio seriale (30–50 ms richiesti)
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// =============================================================================
+// Riferimenti DOM
+// =============================================================================
+const viewportEl = document.getElementById('viewport');
+const sliderEl = document.getElementById('angle-slider');
+const inputEl = document.getElementById('angle-input');
+const angleValueEl = document.getElementById('angle-value');
+const hudAngleEl = document.getElementById('hud-angle');
+const serialDotEl = document.getElementById('serial-dot');
+const serialTextEl = document.getElementById('serial-status-text');
+const serialToggleEl = document.getElementById('serial-toggle');
+const serialWarningEl = document.getElementById('serial-warning');
+const modeBadgeEl = document.getElementById('mode-badge');
+const addWpEl = document.getElementById('add-waypoint');
+const clearWpEl = document.getElementById('clear-waypoints');
+const playStopEl = document.getElementById('play-stop');
+const durationEl = document.getElementById('segment-duration');
+const wpListEl = document.getElementById('waypoint-list');
+const wpEmptyEl = document.getElementById('waypoint-empty');
+const playProgressEl = document.getElementById('play-progress');
+const logEl = document.getElementById('log');
+const fatalEl = document.getElementById('fatal');
+
+// =============================================================================
+// Stato applicazione
+// =============================================================================
+let targetAngle = 0;    // angolo richiesto (UI o riproduzione)
+let currentAngle = 0;   // angolo effettivo della scena 3D
+let modalitaFisica = false; // stato guidato SOLO dalle righe M: del firmware
+let modeKnown = false;      // true dopo la prima riga M: ricevuta
+let serialActive = false;
+
+const waypoints = [];
+let playing = false;
+let playIndex = 0;
+let playFrom = 0;
+let playTo = 0;
+let playStart = 0;
+let segmentDuration = 1; // secondi per transizione
+
+// =============================================================================
+// Scena 3D (1 unità = 1 cm; link da 15 cm)
+// =============================================================================
+const renderer = new THREE.WebGLRenderer({
+  canvas: document.getElementById('scene-canvas'),
+  antialias: true
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x12161c);
+scene.fog = new THREE.Fog(0x12161c, 55, 95);
+
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
+camera.position.set(26, 22, 34);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 2.2, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 6;
+controls.maxDistance = 120;
+controls.maxPolarAngle = Math.PI * 0.85;
+controls.update();
+
+// Luci
+const hemi = new THREE.HemisphereLight(0xffffff, 0x1c2634, 0.75);
+scene.add(hemi);
+const dir = new THREE.DirectionalLight(0xffffff, 1.15);
+dir.position.set(20, 34, 14);
+dir.castShadow = true;
+dir.shadow.mapSize.set(1024, 1024);
+dir.shadow.camera.left = -26;
+dir.shadow.camera.right = 26;
+dir.shadow.camera.top = 26;
+dir.shadow.camera.bottom = -26;
+dir.shadow.camera.near = 1;
+dir.shadow.camera.far = 90;
+scene.add(dir);
+
+// Piano per le ombre + griglia di riferimento
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(70, 70),
+  new THREE.ShadowMaterial({ opacity: 0.22 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const grid = new THREE.GridHelper(40, 40, 0x52606e, 0x2d3742);
+grid.position.y = 0.03;
+scene.add(grid);
+
+// Base fissa
+const baseMat = new THREE.MeshStandardMaterial({ color: 0x47525e, roughness: 0.55, metalness: 0.35 });
+const base = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.4, 2, 48), baseMat);
+base.position.y = 1;
+base.castShadow = true;
+base.receiveShadow = true;
+scene.add(base);
+
+// Albero del giunto (fisso)
+const shaftMat = new THREE.MeshStandardMaterial({ color: 0x8d99a6, roughness: 0.4, metalness: 0.7 });
+const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.1, 0.7, 32), shaftMat);
+shaft.position.y = 2.35;
+shaft.castShadow = true;
+scene.add(shaft);
+
+// Indicatore ad arco 0°–180° sul piano orizzontale (0° = +X, 90° = −Z, 180° = −X)
+const ARC_Y = 2.14;
+const ARC_R_INNER = 5.2;
+const ARC_R_OUTER = 6.0;
+const ARC_R_MID = (ARC_R_INNER + ARC_R_OUTER) / 2;
+
+const baseArc = new THREE.Mesh(
+  new THREE.RingGeometry(ARC_R_INNER, ARC_R_OUTER, 72, 1, 0, Math.PI),
+  new THREE.MeshBasicMaterial({ color: 0x52606e, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+);
+baseArc.rotation.x = -Math.PI / 2;
+baseArc.position.y = ARC_Y;
+scene.add(baseArc);
+
+// Arco dell'angolo corrente (arancione)
+const angleArc = new THREE.Line(
+  new THREE.BufferGeometry(),
+  new THREE.LineBasicMaterial({ color: 0xffb020 })
+);
+angleArc.position.y = ARC_Y;
+scene.add(angleArc);
+
+function updateAngleArc(angleDeg) {
+  const a = THREE.MathUtils.degToRad(angleDeg);
+  const segs = 96;
+  const pts = new Array(segs + 1);
+  for (let i = 0; i <= segs; i++) {
+    const t = (i / segs) * a;
+    pts[i] = new THREE.Vector3(Math.cos(t) * ARC_R_MID, 0, -Math.sin(t) * ARC_R_MID);
+  }
+  angleArc.geometry.setFromPoints(pts);
+}
+
+// Tacche ogni 30°
+const tickMat = new THREE.MeshBasicMaterial({ color: 0x9aa7b5 });
+for (let deg = 0; deg <= 180; deg += 30) {
+  const a = THREE.MathUtils.degToRad(deg);
+  const tick = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.03, 0.14), tickMat);
+  tick.position.set(Math.cos(a) * (ARC_R_INNER - 0.55), ARC_Y, -Math.sin(a) * (ARC_R_INNER - 0.55));
+  tick.rotation.y = a;
+  scene.add(tick);
+}
+
+// Indicatore a cono sulla posizione corrente dell'arco
+const pointer = new THREE.Mesh(
+  new THREE.ConeGeometry(0.42, 0.9, 20),
+  new THREE.MeshBasicMaterial({ color: 0xffb020 })
+);
+scene.add(pointer);
+function updatePointer(rad) {
+  pointer.position.set(Math.cos(rad) * ARC_R_MID, ARC_Y, -Math.sin(rad) * ARC_R_MID);
+  pointer.rotation.set(0, rad, -Math.PI / 2);
+}
+
+// Gruppo rotante: link 15 cm con contrappeso e sfera terminale
+const pivot = new THREE.Group();
+pivot.position.set(0, 2.6, 0);
+scene.add(pivot);
+
+const armMat = new THREE.MeshStandardMaterial({ color: 0x4a9eff, roughness: 0.4, metalness: 0.2 });
+const arm = new THREE.Mesh(new THREE.BoxGeometry(15, 0.7, 1.3), armMat);
+arm.position.set(7.5, 0.35, 0);
+arm.castShadow = true;
+pivot.add(arm);
+
+const cwMat = new THREE.MeshStandardMaterial({ color: 0x6b7684, roughness: 0.5, metalness: 0.35 });
+const cw = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.7, 1.3), cwMat);
+cw.position.set(-1.7, 0.35, 0);
+cw.castShadow = true;
+pivot.add(cw);
+
+const tipMat = new THREE.MeshStandardMaterial({ color: 0xffb020, roughness: 0.3, metalness: 0.5 });
+const tip = new THREE.Mesh(new THREE.SphereGeometry(0.85, 24, 16), tipMat);
+tip.position.set(15, 0.35, 0);
+tip.castShadow = true;
+pivot.add(tip);
+
+const hubMat = new THREE.MeshStandardMaterial({ color: 0x8d99a6, roughness: 0.4, metalness: 0.7 });
+const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.25, 24), hubMat);
+hub.position.y = 0.8;
+pivot.add(hub);
+
+// =============================================================================
+// Resize / rendering
+// =============================================================================
+function onResize() {
+  const w = viewportEl.clientWidth || 1;
+  const h = viewportEl.clientHeight || 1;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', onResize);
+onResize();
+
+// =============================================================================
+// Controllo angolo: slider + campo numerico + seriale
+// =============================================================================
+function applyAngle(angle, opts = {}) {
+  const { updateNumeric = true } = opts;
+  const a = clamp(angle, ANGLE_MIN, ANGLE_MAX);
+  targetAngle = a;
+  sliderEl.value = a;
+  if (updateNumeric) inputEl.value = a.toFixed(1);
+  angleValueEl.textContent = a.toFixed(1) + '°';
+  hudAngleEl.textContent = a.toFixed(1) + '°';
+  requestSerialSend(a);
+}
+
+sliderEl.addEventListener('input', () => {
+  applyAngle(parseFloat(sliderEl.value));
+});
+
+inputEl.addEventListener('input', () => {
+  const v = parseFloat(inputEl.value);
+  if (!Number.isNaN(v)) applyAngle(v, { updateNumeric: false });
+});
+inputEl.addEventListener('change', () => {
+  const v = parseFloat(inputEl.value);
+  if (Number.isNaN(v)) inputEl.value = targetAngle.toFixed(1);
+  else applyAngle(v);
+});
+
+// =============================================================================
+// Waypoint e riproduzione
+// =============================================================================
+function renderWaypoints() {
+  wpListEl.textContent = '';
+  wpEmptyEl.classList.toggle('hidden', waypoints.length > 0);
+  waypoints.forEach((wp, i) => {
+    const li = document.createElement('li');
+    const span = document.createElement('span');
+    span.textContent = `#${i + 1} — ${wp.angle.toFixed(1)}°`;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'wp-del';
+    del.dataset.index = String(i);
+    del.setAttribute('aria-label', `Elimina waypoint ${i + 1}`);
+    del.textContent = '✕';
+    del.disabled = playing;
+    li.append(span, del);
+    wpListEl.appendChild(li);
+  });
+  updatePlayUI();
+}
+
+wpListEl.addEventListener('click', (e) => {
+  const del = e.target.closest('.wp-del');
+  if (!del || playing) return;
+  const i = Number(del.dataset.index);
+  const [removed] = waypoints.splice(i, 1);
+  renderWaypoints();
+  logMsg(`Waypoint #${i + 1} eliminato (${removed.angle.toFixed(1)}°).`);
+});
+
+addWpEl.addEventListener('click', () => {
+  const angle = Math.round(targetAngle * 10) / 10;
+  waypoints.push({ angle });
+  renderWaypoints();
+  logMsg(`Waypoint #${waypoints.length} aggiunto: ${angle.toFixed(1)}°.`);
+});
+
+clearWpEl.addEventListener('click', () => {
+  waypoints.length = 0;
+  renderWaypoints();
+  logMsg('Elenco waypoint azzerato.');
+});
+
+durationEl.addEventListener('input', () => {
+  const v = parseFloat(durationEl.value);
+  if (Number.isFinite(v)) segmentDuration = clamp(v, 0.1, 30);
+});
+durationEl.addEventListener('change', () => {
+  durationEl.value = segmentDuration;
+});
+
+const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+function startPlayback() {
+  if (modalitaFisica) {
+    logMsg('Modalità Fisica: riproduzione disabilitata.');
+    return;
+  }
+  if (waypoints.length === 0) {
+    logMsg('Nessun waypoint registrato.');
+    return;
+  }
+  playing = true;
+  playIndex = 0;
+  playFrom = currentAngle;
+  playTo = waypoints[0].angle;
+  playStart = performance.now();
+  updatePlayUI();
+  logMsg('Riproduzione avviata.');
+}
+
+function stopPlayback(msg) {
+  playing = false;
+  updatePlayUI();
+  if (msg) logMsg(msg);
+}
+
+function finishPlayback() {
+  playing = false;
+  applyAngle(waypoints[waypoints.length - 1].angle, { fromPlayback: true });
+  updatePlayUI();
+  logMsg('Riproduzione completata.');
+}
+
+function updatePlayback(now) {
+  if (!playing) return;
+  const t = Math.min(1, Math.max(0, (now - playStart) / 1000 / segmentDuration));
+  const eased = easeInOutCubic(t);
+  applyAngle(playFrom + (playTo - playFrom) * eased, { fromPlayback: true });
+  if (t >= 1) {
+    if (playIndex < waypoints.length - 1) {
+      playIndex += 1;
+      playFrom = waypoints[playIndex - 1].angle;
+      playTo = waypoints[playIndex].angle;
+      playStart = now;
+      updatePlayUI();
+    } else {
+      finishPlayback();
+    }
+  }
+}
+
+function updatePlayUI() {
+  playStopEl.textContent = playing ? 'Stop' : 'Play';
+  playProgressEl.textContent = playing
+    ? `Riproduzione: waypoint ${playIndex + 1} di ${waypoints.length}`
+    : '';
+  applyControlStates();
+}
+
+function applyControlStates() {
+  const fis = modalitaFisica;
+  sliderEl.disabled = fis;
+  inputEl.disabled = fis;
+  addWpEl.disabled = playing || fis;
+  clearWpEl.disabled = playing;
+  durationEl.disabled = playing || fis;
+  playStopEl.disabled = fis || (!playing && waypoints.length === 0);
+}
+
+playStopEl.addEventListener('click', () => {
+  if (playing) stopPlayback("Riproduzione interrotta dall'utente.");
+  else startPlayback();
+});
+
+// =============================================================================
+// Registro eventi
+// =============================================================================
+function logMsg(msg) {
+  const div = document.createElement('div');
+  div.textContent = msg;
+  logEl.prepend(div);
+  while (logEl.children.length > 6) logEl.lastChild.remove();
+}
+
+// =============================================================================
+// Web Serial API
+// =============================================================================
+const serialSupported = 'serial' in navigator;
+let port = null;
+let reader = null;
+let writer = null;
+let pendingSend = null;
+let lastSend = 0;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+if (!serialSupported) {
+  serialToggleEl.disabled = true;
+  serialDotEl.classList.add('err');
+  serialTextEl.textContent = 'Non disponibile';
+  serialWarningEl.classList.remove('hidden');
+  serialWarningEl.textContent =
+    'Browser non supportato: la Web Serial API richiede un browser Chromium ' +
+    '(Chrome o Edge). Apri questa pagina in Chrome o Edge per collegare Arduino via USB.';
+} else {
+  serialToggleEl.addEventListener('click', toggleSerial);
+}
+
+async function toggleSerial() {
+  if (serialActive) await disconnectSerial();
+  else await connectSerial();
+}
+
+async function connectSerial() {
+  try {
+    port = await navigator.serial.requestPort();
+  } catch (err) {
+    logMsg('Nessuna porta seriale selezionata.');
+    return;
+  }
+  try {
+    await port.open({ baudRate: 115200 });
+  } catch (err) {
+    logMsg(`Impossibile aprire la porta a 115200 baud: ${err.message}`);
+    port = null;
+    return;
+  }
+  serialActive = true;
+  setSerialStatus(true, 'Connesso · 115200 baud');
+  logMsg('Porta seriale aperta (115200 baud).');
+  try {
+    writer = port.writable.getWriter();
+  } catch (err) {
+    writer = null;
+    logMsg(`Avviso: canale di scrittura non disponibile (${err.message}).`);
+  }
+  if (typeof port.addEventListener === 'function') {
+    port.addEventListener('disconnect', handleSerialDisconnect);
+  } else if (navigator.serial && typeof navigator.serial.addEventListener === 'function') {
+    navigator.serial.addEventListener('disconnect', handleSerialDisconnect);
+  }
+  readLoop();
+  // Handshake di modalità: chiedi subito lo stato reale dell'interruttore
+  if (writer) {
+    writer.write(encoder.encode('?\n')).catch(() => {});
+  }
+  // Sincronizza subito la posizione corrente verso Arduino
+  pendingSend = targetAngle;
+  flushSend(performance.now());
+}
+
+async function readLoop() {
+  let r;
+  try {
+    r = port.readable.getReader();
+  } catch (err) {
+    logMsg(`Errore di lettura seriale: ${err.message}`);
+    return;
+  }
+  reader = r;
+  let buf = '';
+  try {
+    while (serialActive) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) buf += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (line.length === 0) continue;
+        if (line.startsWith('M:')) {
+          handleModeLine(line);
+          continue;
+        }
+        const v = parseFloat(line);
+        if (!Number.isNaN(v)) onSerialAngle(v);
+      }
+    }
+  } catch (err) {
+    if (serialActive) logMsg(`Connessione seriale persa: ${err.message}`);
+  } finally {
+    try { reader.releaseLock(); } catch (e) {}
+    reader = null;
+  }
+}
+
+function handleModeLine(line) {
+  if (line === 'M:WEB') setModalitaFisica(false);
+  else if (line === 'M:FIS') setModalitaFisica(true);
+  // altre righe M: ignorate (protocollo esteso, compatibile)
+}
+
+function setModalitaFisica(fis) {
+  if (modalitaFisica === fis && modeKnown) return;
+  modalitaFisica = fis;
+  modeKnown = true;
+  if (fis) {
+    pendingSend = null; // in modalità fisica nessun comando seriale
+    if (playing) stopPlayback('Modalità Fisica attivata: riproduzione interrotta.');
+  }
+  updateModeUI();
+}
+
+function updateModeUI() {
+  if (!serialActive || !modeKnown) {
+    modeBadgeEl.classList.add('hidden');
+    modeBadgeEl.classList.remove('warn', 'info');
+    modeBadgeEl.textContent = '';
+  } else if (modalitaFisica) {
+    modeBadgeEl.classList.remove('hidden');
+    modeBadgeEl.classList.remove('info');
+    modeBadgeEl.classList.add('warn');
+    modeBadgeEl.textContent = 'Modalità Fisica — comandi disabilitati, muovi il potenziometro';
+  } else {
+    modeBadgeEl.classList.remove('hidden');
+    modeBadgeEl.classList.remove('warn');
+    modeBadgeEl.classList.add('info');
+    modeBadgeEl.textContent = 'Modalità Web';
+  }
+  applyControlStates();
+}
+
+function onSerialAngle(v) {
+  // Angolo dal potenziometro/firmware: clamp 0–180 e aggiornamento scena + UI
+  applyAngle(v);
+}
+
+function handleSerialDisconnect() {
+  serialActive = false;
+  pendingSend = null;
+  modalitaFisica = false;
+  modeKnown = false;
+  try { if (writer) { writer.releaseLock(); writer = null; } } catch (e) {}
+  try { if (reader) { reader.releaseLock(); reader = null; } } catch (e) {}
+  port = null;
+  setSerialStatus(false, 'Non connesso');
+  updateModeUI();
+  logMsg('Arduino scollegato (cavo USB rimosso).');
+}
+
+async function disconnectSerial() {
+  serialActive = false;
+  pendingSend = null;
+  modalitaFisica = false;
+  modeKnown = false;
+  try { if (writer) { writer.releaseLock(); writer = null; } } catch (e) {}
+  try { if (reader) { await reader.cancel(); } } catch (e) {}
+  try { await port.close(); } catch (e) {}
+  port = null;
+  setSerialStatus(false, 'Non connesso');
+  updateModeUI();
+  logMsg('Porta seriale disconnessa.');
+}
+
+function setSerialStatus(connected, text) {
+  serialDotEl.classList.toggle('on', connected);
+  serialDotEl.classList.remove('err');
+  serialTextEl.textContent = text;
+  serialToggleEl.textContent = connected ? 'Disconnetti Arduino' : 'Connetti Arduino';
+}
+
+function requestSerialSend(angle) {
+  if (!serialActive || modalitaFisica) return; // in modalità fisica nessun invio
+  pendingSend = angle;
+  const now = performance.now();
+  if (now - lastSend >= SEND_INTERVAL_MS) flushSend(now);
+}
+
+function flushSend(now) {
+  if (modalitaFisica) {
+    pendingSend = null;
+    return;
+  }
+  if (!serialActive || pendingSend === null) {
+    if (!serialActive) pendingSend = null;
+    return;
+  }
+  if (!writer) return; // riprovato al frame successivo
+  lastSend = now;
+  const payload = `${pendingSend.toFixed(1)}\n`; // ASCII "nnn.n\n" (solo valore)
+  pendingSend = null;
+  writer.write(encoder.encode(payload)).catch(() => {});
+}
+
+// =============================================================================
+// Loop di animazione
+// =============================================================================
+let lastFrame = performance.now();
+renderer.setAnimationLoop((now) => {
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  lastFrame = now;
+
+  updatePlayback(now);
+
+  const diff = targetAngle - currentAngle;
+  if (Math.abs(diff) < 0.005) currentAngle = targetAngle;
+  else currentAngle += diff * Math.min(1, dt * 14);
+
+  const rad = THREE.MathUtils.degToRad(currentAngle);
+  pivot.rotation.y = rad;
+  updateAngleArc(currentAngle);
+  updatePointer(rad);
+
+  if (serialActive && pendingSend !== null) {
+    const n = performance.now();
+    if (n - lastSend >= SEND_INTERVAL_MS) flushSend(n);
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+});
+
+// =============================================================================
+// Inizializzazione e gestione errori
+// =============================================================================
+function showFatal(msg) {
+  fatalEl.textContent = msg;
+  fatalEl.classList.remove('hidden');
+}
+window.addEventListener('error', (e) => {
+  showFatal('Errore JavaScript: ' + e.message);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e.reason;
+  showFatal('Errore asincrono: ' + (r && r.message ? r.message : String(r)));
+});
+
+renderWaypoints();
+updatePlayUI();
+applyAngle(0);
+updateAngleArc(0);
+updatePointer(0);
+document.documentElement.dataset.appReady = '1';
+
+// Se Three.js non è caricato dal CDN entro 10 s, segnala il problema
+setTimeout(() => {
+  if (document.documentElement.dataset.appReady !== '1') {
+    showFatal('Caricamento non completato: verifica la connessione a Internet ' +
+      '(Three.js viene caricato da CDN jsdelivr).');
+  }
+}, 10000);
+</script>
+</body>
+</html>
