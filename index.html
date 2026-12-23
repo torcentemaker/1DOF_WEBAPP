@@ -195,6 +195,7 @@
   </aside>
 </main>
 
+<script src="STL/1DOF_link.b64.js"></script>
 <script type="importmap">
 {
   "imports": {
@@ -207,6 +208,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 
 // =============================================================================
 // Costanti
@@ -380,28 +382,56 @@ function updatePointer(rad) {
   pointer.rotation.set(0, rad, -Math.PI / 2);
 }
 
-// Gruppo rotante: link 15 cm con contrappeso e sfera terminale
+// Gruppo rotante: il link reale (STL) al posto della barretta finta;
+// la barretta resta solo come ripiego se il file dati non è disponibile.
 const pivot = new THREE.Group();
 pivot.position.set(0, 2.6, 0);
 scene.add(pivot);
 
-const armMat = new THREE.MeshStandardMaterial({ color: 0x4a9eff, roughness: 0.4, metalness: 0.2 });
-const arm = new THREE.Mesh(new THREE.BoxGeometry(15, 0.7, 1.3), armMat);
-arm.position.set(7.5, 0.35, 0);
-arm.castShadow = true;
-pivot.add(arm);
+let stlLoaded = false;
+if (typeof window.STL_1DOF_B64 === 'string' && window.STL_1DOF_B64.length > 0) {
+  try {
+    // Decodifica base64 -> bytes binari -> geometria STL
+    const raw = atob(window.STL_1DOF_B64);
+    const bytes = new Uint8Array(raw.length);
+    for (let k = 0; k < raw.length; k++) bytes[k] = raw.charCodeAt(k);
+    const geo = new STLLoader().parse(bytes.buffer);
+    // Il CAD è in millimetri: scala a cm (1 unità di scena = 1 cm)
+    geo.scale(0.1, 0.1, 0.1);
+    // L'asse del servo nel modello è Z (verticale CAD): si ruota per
+    // allinearlo all'asse Y della scena (0° = +X, verso l'alto = Y)
+    geo.rotateX(-Math.PI / 2);
+    geo.computeVertexNormals();
+    const stlMat = new THREE.MeshStandardMaterial({ color: 0x4a9eff, roughness: 0.4, metalness: 0.2 });
+    const stlArm = new THREE.Mesh(geo, stlMat);
+    stlArm.castShadow = true;
+    stlArm.receiveShadow = true;
+    pivot.add(stlArm);
+    stlLoaded = true;
+  } catch (err) {
+    console.warn('Impossibile caricare lo STL, uso la barretta finta:', err);
+  }
+}
+if (!stlLoaded) {
+  const armMat = new THREE.MeshStandardMaterial({ color: 0x4a9eff, roughness: 0.4, metalness: 0.2 });
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(15, 0.7, 1.3), armMat);
+  arm.position.set(7.5, 0.35, 0);
+  arm.castShadow = true;
+  pivot.add(arm);
 
-const cwMat = new THREE.MeshStandardMaterial({ color: 0x6b7684, roughness: 0.5, metalness: 0.35 });
-const cw = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.7, 1.3), cwMat);
-cw.position.set(-1.7, 0.35, 0);
-cw.castShadow = true;
-pivot.add(cw);
+  const cwMat = new THREE.MeshStandardMaterial({ color: 0x6b7684, roughness: 0.5, metalness: 0.35 });
+  const cw = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.7, 1.3), cwMat);
+  cw.position.set(-1.7, 0.35, 0);
+  cw.castShadow = true;
+  pivot.add(cw);
 
-const tipMat = new THREE.MeshStandardMaterial({ color: 0xffb020, roughness: 0.3, metalness: 0.5 });
-const tip = new THREE.Mesh(new THREE.SphereGeometry(0.85, 24, 16), tipMat);
-tip.position.set(15, 0.35, 0);
-tip.castShadow = true;
-pivot.add(tip);
+  const tipMat = new THREE.MeshStandardMaterial({ color: 0xffb020, roughness: 0.3, metalness: 0.5 });
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.85, 24, 16), tipMat);
+  tip.position.set(15, 0.35, 0);
+  tip.castShadow = true;
+  pivot.add(tip);
+}
+document.documentElement.dataset.stlMounted = stlLoaded ? 'stl' : 'fallback';
 
 const hubMat = new THREE.MeshStandardMaterial({ color: 0x8d99a6, roughness: 0.4, metalness: 0.7 });
 const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.25, 24), hubMat);
